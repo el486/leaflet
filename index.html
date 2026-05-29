@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mapa dinámico</title>
+
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/papaparse@5.4.1/papaparse.min.js"></script>
+
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      background: #f5f5f0;
+    }
+
+    header {
+      background: #fff;
+      border-bottom: 1px solid #e0e0d8;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      z-index: 1000;
+      position: relative;
+    }
+
+    header h1 {
+      font-size: 16px;
+      font-weight: 600;
+      color: #1a1a1a;
+    }
+
+    #status {
+      font-size: 13px;
+      color: #888;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    #status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #ccc;
+    }
+
+    #status-dot.ok   { background: #3db86b; }
+    #status-dot.err  { background: #e24b4a; }
+    #status-dot.load { background: #ef9f27; animation: pulse 1s infinite; }
+
+    @keyframes pulse { 0%,100%{opacity:1} 50%{opacity:.4} }
+
+    #map { height: calc(100vh - 53px); width: 100%; }
+
+    .leaflet-popup-content-wrapper {
+      border-radius: 10px;
+      box-shadow: 0 4px 16px rgba(0,0,0,.12);
+      border: none;
+    }
+
+    .popup-title {
+      font-size: 14px;
+      font-weight: 600;
+      color: #1a1a1a;
+      margin-bottom: 8px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid #eee;
+    }
+
+    .popup-row {
+      display: flex;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 13px;
+      padding: 3px 0;
+    }
+
+    .popup-label { color: #888; white-space: nowrap; }
+    .popup-value { color: #1a1a1a; font-weight: 500; text-align: right; }
+
+    #refresh-btn {
+      font-size: 13px;
+      padding: 6px 14px;
+      border-radius: 6px;
+      border: 1px solid #e0e0d8;
+      background: #fff;
+      cursor: pointer;
+      color: #444;
+    }
+
+    #refresh-btn:hover { background: #f5f5f0; }
+
+    #count-badge {
+      font-size: 13px;
+      background: #e6f1fb;
+      color: #185fa5;
+      border-radius: 20px;
+      padding: 3px 10px;
+      font-weight: 500;
+    }
+
+
+  </style>
+</head>
+<body>
+
+
+
+<!-- ── HEADER ─────────────────────────────────── -->
+<header>
+  <div style="display:flex;align-items:center;gap:12px">
+    <h1 id="map-title">Mapa dinámico</h1>
+    <span id="count-badge">0 puntos</span>
+  </div>
+  <div style="display:flex;align-items:center;gap:10px">
+    <div id="status">
+      <div id="status-dot"></div>
+      <span id="status-text">Sin datos</span>
+    </div>
+    <button id="refresh-btn" onclick="loadData()">↺ Actualizar</button>
+  </div>
+</header>
+
+<div id="map"></div>
+
+<script>
+  const map = L.map('map').setView([-34.6, -60.0], 6);
+
+  L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
+    attribution: '© OpenStreetMap contributors',
+    maxZoom: 19
+  }).addTo(map);
+
+  let markersLayer = L.layerGroup().addTo(map);
+  const csvUrl = 'https://docs.google.com/spreadsheets/d/1BxiMVs0XRA5nFMdKvBdBZjgmUUqptlbs74OgVE2upms/pub?output=csv';
+
+  const POPUP_FIELDS_EXCLUDE = ['lat','long','lng','latitude','longitude'];
+
+  function setStatus(type, text) {
+    document.getElementById('status-dot').className = type;
+    document.getElementById('status-text').textContent = text;
+  }
+
+  function loadData() {
+    if (!csvUrl) return;
+    setStatus('load', 'Cargando...');
+
+    Papa.parse(csvUrl + '&cachebust=' + Date.now(), {
+      download: true,
+      header: true,
+      skipEmptyLines: true,
+      complete: function(results) {
+        markersLayer.clearLayers();
+        let count = 0;
+        const bounds = [];
+
+        results.data.forEach(row => {
+          const lat  = parseFloat(row.lat  || row.latitude  || row.LAT);
+          const lng  = parseFloat(row.long || row.lng || row.longitude || row.LONG);
+
+          if (isNaN(lat) || isNaN(lng)) return;
+
+          count++;
+          bounds.push([lat, lng]);
+
+          const keys = Object.keys(row).filter(k =>
+            !POPUP_FIELDS_EXCLUDE.includes(k.toLowerCase().trim())
+          );
+
+          const title = row.nombre || row.name || row.titulo || row.title || `Punto ${count}`;
+
+          const popupHTML = `
+            <div class="popup-title">${title}</div>
+            ${keys.filter(k => row[k] && k.toLowerCase() !== 'nombre' && k.toLowerCase() !== 'name').map(k => `
+              <div class="popup-row">
+                <span class="popup-label">${k}</span>
+                <span class="popup-value">${row[k]}</span>
+              </div>
+            `).join('')}
+          `;
+
+          L.marker([lat, lng])
+            .bindPopup(popupHTML, { maxWidth: 260 })
+            .addTo(markersLayer);
+        });
+
+        document.getElementById('count-badge').textContent = `${count} punto${count !== 1 ? 's' : ''}`;
+
+        if (bounds.length > 0) {
+          map.fitBounds(bounds, { padding: [40, 40] });
+          setStatus('ok', 'Actualizado ' + new Date().toLocaleTimeString('es-AR'));
+        } else {
+          setStatus('err', 'Sin coordenadas válidas');
+        }
+      },
+      error: function() {
+        setStatus('err', 'Error al cargar CSV');
+      }
+    });
+  }
+
+  loadData();
+</script>
+</body>
+</html>
